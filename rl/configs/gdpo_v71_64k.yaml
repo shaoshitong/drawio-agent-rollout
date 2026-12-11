@@ -1,0 +1,198 @@
+# Portable AReaL + SGLang + FSDP2 configuration for Image-to-IR Conditional GDPO (v7.1)
+# All paths are parameterized via environment variables; set them before launching:
+#   export RL_WORKDIR=./runs
+#   export RL_MODEL_PATH=/path/to/sft-checkpoint
+#   export RL_TRAIN_JSONL=/path/to/train.jsonl
+#   export RL_VAL_JSONL=/path/to/val.jsonl
+#   export RL_DATA_ROOT=/path/to/extracted_hf_data
+#   export RL_CODE_DIR=$(pwd)/rl
+#   export RL_PYTHON=$(which python)
+
+experiment_name: drawio-img2ir-rl
+trial_name: gdpo-v71-12gpu-64k
+
+seed: 2027
+enable_offload: false
+total_train_epochs: 1
+total_train_steps: 200
+tokenizer_path: ${actor.path}
+
+cluster:
+  n_nodes: 3
+  n_gpus_per_node: 4
+  fileroot: ${oc.env:RL_WORKDIR,./runs}
+  name_resolve:
+    type: nfs
+    nfs_record_root: ${cluster.fileroot}/name_resolve
+
+scheduler:
+  type: ray
+
+rollout:
+  backend: "sglang:d4p1t1"
+  experiment_name: ${experiment_name}
+  trial_name: ${trial_name}
+  max_concurrent_rollouts: 64
+  queue_size: null
+  consumer_batch_size: ${train_dataset.batch_size}
+  max_head_offpolicyness: 1
+  mask_stale_tokens: true
+  enable_rollout_tracing: false
+  scheduling_spec: ${actor.scheduling_spec}
+  fileroot: ${cluster.fileroot}
+  tokenizer_path: ${tokenizer_path}
+  dump_to_file: true
+
+gconfig:
+  n_samples: 8
+  min_new_tokens: 1
+  max_new_tokens: 60000
+  max_tokens: 65536
+  greedy: false
+  temperature: 1.0
+  top_p: 1.0
+  top_k: -1
+  score_centering_top_k: 0
+
+actor:
+  backend: "fsdp:d8p1t1"
+  experiment_name: ${experiment_name}
+  trial_name: ${trial_name}
+  path: ${oc.env:RL_MODEL_PATH}
+  init_from_scratch: false
+  disable_dropout: true
+  gradient_checkpointing: true
+  dtype: bfloat16
+  optimizer_dtype: float32
+  fsdp:
+    offload_params: false
+    per_layer_optim_step: true
+    optim_step_prefetch_layers: 2
+  mb_spec:
+    max_tokens_per_mb: 65536
+    packing_algorithm: ffd
+  optimizer:
+    type: adam
+    lr: 1.0e-6
+    weight_decay: 0.01
+    beta1: 0.9
+    beta2: 0.999
+    eps: 1e-8
+    lr_scheduler_type: cosine
+    gradient_clipping: 1.0
+    warmup_steps_proportion: 0.03
+  temperature: ${gconfig.temperature}
+  reward_scaling: 1.0
+  reward_bias: 0.0
+  eps_clip: 0.2
+  eps_clip_higher: 0.20
+  kl_ctl: 0.0
+  kl_estimator: k3
+  mask_no_eos_with_zero: true
+  ppo_n_minibatches: 1
+  loss_aggregation: seq_mean
+  token_rewards_as_adv: true
+  use_score_centering: false
+  recompute_logprob: false
+  use_decoupled_loss: false
+  rejection_sampling: null
+  reward_norm:
+    mean_level: null
+    std_level: null
+    group_size: ${gconfig.n_samples}
+  adv_norm:
+    mean_level: null
+    std_level: null
+  weight_update_mode: xccl
+  max_new_tokens: ${gconfig.max_new_tokens}
+  scheduling_spec:
+    - task_type: worker
+      port_count: 2
+      gpu: 1
+      mem: 64
+      cmd: ${oc.env:RL_PYTHON,python} -m areal.infra.rpc.rpc_server
+      env_vars:
+        NCCL_SOCKET_IFNAME: ${oc.env:NCCL_SOCKET_IFNAME,eth0}
+        TOKENIZERS_PARALLELISM: "false"
+        PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
+        RL_CODE_DIR: ${oc.env:RL_CODE_DIR,./rl}
+        RL_DATA_ROOT: ${oc.env:RL_DATA_ROOT,.}
+        DRAWIO_REPO: ${oc.env:DRAWIO_REPO,.}
+        PYTHONPATH: ${oc.env:RL_CODE_DIR,./rl}:${oc.env:DRAWIO_REPO,.}
+
+ref: null
+
+sglang:
+  model_path: ${actor.path}
+  random_seed: ${seed}
+  skip_tokenizer_init: true
+  dtype: ${actor.dtype}
+  attention_backend: fa3
+  mm_attention_backend: fa3
+  schedule_policy: lpm
+  mamba_ssm_dtype: float32
+  mamba_scheduler_strategy: extra_buffer
+  max_running_requests: 16
+  context_length: 65536
+  max_prefill_tokens: 65536
+  mem_fraction_static: 0.85
+  enable_multimodal: true
+  disable_radix_cache: false
+
+train_dataset:
+  batch_size: 8
+  shuffle: true
+  pin_memory: false
+  num_workers: 0
+  path: ${oc.env:RL_TRAIN_JSONL}
+  type: rl
+
+valid_dataset:
+  batch_size: 8
+  pin_memory: false
+  num_workers: 0
+  path: ${oc.env:RL_VAL_JSONL}
+  type: rl
+
+saver:
+  experiment_name: ${experiment_name}
+  trial_name: ${trial_name}
+  fileroot: ${cluster.fileroot}
+  freq_epochs: null
+  freq_steps: 15
+  freq_secs: null
+
+recover:
+  mode: auto
+  experiment_name: ${experiment_name}
+  trial_name: ${trial_name}
+  fileroot: ${cluster.fileroot}
+  freq_epochs: null
+  freq_steps: 15
+  freq_secs: 3600
+
+evaluator:
+  experiment_name: ${experiment_name}
+  trial_name: ${trial_name}
+  fileroot: ${cluster.fileroot}
+  freq_epochs: null
+  freq_steps: 15
+  freq_secs: null
+
+stats_logger:
+  experiment_name: ${experiment_name}
+  trial_name: ${trial_name}
+  fileroot: ${cluster.fileroot}
+  wandb:
+    mode: disabled
+
+perf_tracer:
+  experiment_name: ${experiment_name}
+  trial_name: ${trial_name}
+  fileroot: ${cluster.fileroot}
+  enabled: false
+  session_tracer:
+    enabled: false
+
+eval_gconfig:
+  max_tokens: 65536

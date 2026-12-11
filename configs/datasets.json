@@ -2,6 +2,8 @@
   "assets": {
     "gold_pairs": {
       "manifest_env": "DRAWIO_GOLD_MANIFEST",
+      "hf_repository": "sst12345/png-to-editable-drawio-20261120",
+      "hf_path": "data/gold-pairs",
       "fields": [
         "id",
         "code_file",
@@ -12,15 +14,46 @@
     },
     "teacher_trajectories": {
       "root_env": "DRAWIO_TRAJECTORY_ROOT",
+      "hf_repository": "sst12345/png-to-editable-drawio-20261120",
+      "hf_path": "data/audited-teacher-*.tar.zst",
       "archive": "archive/ledger.sqlite",
       "decision_index": "sft-all-decisions.jsonl",
       "decision_schema": "qwen-teacher-decision/1",
       "mutable_collection": true,
       "fidelity_verified_by_integrity_audit": false
+    },
+    "causal_cot_sft": {
+      "hf_repository": "sst12345/png-to-editable-drawio-20261120",
+      "hf_path": "sft/causal-cot-v2-20261123",
+      "manifest": "curriculum-final.jsonl",
+      "trajectories": 200,
+      "decisions": 21103,
+      "train_decisions": 17839,
+      "validation_decisions": 3264,
+      "checkpoints": [
+        "sft/checkpoints/full-step45-inference-20261121.tar.zst",
+        "checkpoints/qwen35-9b-trajectory-lora-step35.tar.gz"
+      ]
+    },
+    "img2ir_sft_rl": {
+      "hf_repository": "sst12345/meanflow-32ba4b-backup-20261201",
+      "hf_path": "meanflow_32ba4b_ir_merged_20261202",
+      "supplement_repository": "sst12345/meanflow-32ba4b-submissions",
+      "training_index": "sft.jsonl",
+      "episode_index": "episodes.jsonl",
+      "rows": 104557,
+      "curated_subsets": {
+        "gold": "meanflow_32ba4b_data/meanflow_32ba4b_gold_20261120",
+        "sft_pairs": "meanflow_32ba4b_data/meanflow_32ba4b_sft_pairs_20261125",
+        "scored": "meanflow_32ba4b_data/meanflow_32ba4b_scored_20261125",
+        "replay": "meanflow_32ba4b_data/meanflow_32ba4b_replay_20261126",
+        "eval": "meanflow_32ba4b_data/meanflow_32ba4b_eval_20261125"
+      }
     }
   },
   "raw_data_in_repository": false,
   "episode_count_is_not_decision_count": true,
   "training_requires_a_versioned_snapshot": true,
-  "hf_repository": "sst12345/png-to-editable-drawio-20261120"
+  "hf_repository": "sst12345/png-to-editable-drawio-20261120",
+  "hf_img2ir_repository": "sst12345/meanflow-32ba4b-backup-20261201"
 }

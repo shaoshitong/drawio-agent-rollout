@@ -2,7 +2,7 @@
 
 将图像还原为可编辑 draw.io XML：真实 DeepSeek Harness（DSH）执行工具，独立 Reviewer 审图，官方 draw.io 渲染；编译器和结构比较器在宿主机侧负责规范化与离线验收。包含 Qwen3.5-4B、Qwen3.5-9B、Qwen3.8-27B 和 DeepSeek Flash 4.1 的实际实验记录。
 
-目前已完成 rollout 验证和教师轨迹导出工具，**尚未完成 SFT 训练或 RL 参数更新验收**。流程完成、渲染有效、图像还原准确是三个不同判断。
+目前已完成 rollout 验证、两套 SFT 数据构建与训练验收（Causal CoT 教师轨迹 SFT 与 Direct Image→IR SFT），以及基于 AReaL + SGLang + FSDP2 的端到端 **Conditional GDPO v7.1** 强化学习训练与验证（详见 [`sft/README.md`](sft/README.md) 与 [`rl/README.md`](rl/README.md)）。流程完成、渲染有效、图像还原准确是三个不同判断。
 
 ## 代码结构
 
@@ -14,9 +14,10 @@ drawio/
   utils/        XML 资源分析与可选图像差异辅助
   mcp/          宿主机结构核验器及 stdio 适配；训练 rollout 不启用
 rollout/        DSH 配置、隔离沙箱、AReaL 接入、SGLang 服务和离线评分
-sft/            教师请求/回复存档、单次决策导出、完整性及上下文核验
+sft/            教师请求/回复存档、单次决策导出、完整性核验及 SFT 数据/权重索引（见 sft/README.md）
+rl/             Image->IR Conditional GDPO v7.1 强化学习训练、图编译评分与流式早停（见 rl/README.md）
 scripts/        远端依赖与运行资源准备
-configs/        模型、上下文及训练阶段状态
+configs/        模型、数据集 HF 索引、上下文及训练阶段状态
 test/           精简的回归入口；大数据和历史验收产物保留远端
 ```
 
@@ -90,31 +91,35 @@ python -m drawio.compare --help
 
 ## SFT 框架与数据
 
-单图教师采集使用两个独立、无参数更新的 DPSK 会话；它与对照实验的冻结 4B Reviewer 分开记录。
+完整 SFT 说明、Hugging Face 数据集目录与已发布 checkpoint 见 [`sft/README.md`](sft/README.md)。
 
-已实现的是单图教师采集和导出层（`sft/one_rollout.py`，从显式 `--runtime` 和环境变量读取资源/密钥）：`sft/store.py` 保存去重的无损请求/回复及图片对象，`export_sft.py` 将每次 Generator 决策展开为 `prompt + completion + images + tools`。Reviewer 回复和工具结果是观察，不是训练目标。中断回复和未知工具结果单独标注，不能混成完整正样本。
+目前已交付两条完整的 SFT 数据与训练路线（所有数据与权重均托管于 Hugging Face，无本地绝对路径）：
+1. **Causal CoT 教师轨迹逐决策 SFT**：[`sst12345/png-to-editable-drawio-20261120`](https://huggingface.co/datasets/sst12345/png-to-editable-drawio-20261120) 下 `sft/causal-cot-v2-20261123/`（200 条轨迹 / 21,103 条决策样本，32K 全参微调，`thinking_loss_weight=0.7`, `vision_lr_ratio=0.2`），配套权重位于 `sft/checkpoints/full-step45-inference-20261121.tar.zst` 与 `checkpoints/qwen35-9b-trajectory-lora-step35.tar.gz`。
+2. **Direct Image→IR SFT（`rl/` 冷启动基座）**：[`sst12345/meanflow-32ba4b-backup-20261201`](https://huggingface.co/datasets/sst12345/meanflow-32ba4b-backup-20261201) 下 `meanflow_32ba4b_ir_merged_20261202/`（104,557 条图像-IR 样本，含 `sft.jsonl`、`episodes.jsonl`、`dataset.json` 与分片归档），补充包位于 [`sst12345/meanflow-32ba4b-submissions`](https://huggingface.co/datasets/sst12345/meanflow-32ba4b-submissions)。
+
+单图教师采集与导出工具链保留在 `sft/`（`one_rollout.py`、`store.py`、`export_sft.py`、`verify.py`）：
 
 ```bash
-python sft/export_sft.py --store /remote/archive --output /remote/decisions.jsonl
-python sft/verify.py --root /remote/collection \
-  --qwen-processor /remote/models/Qwen3.5-4B --output /remote/context-audit.json
+python sft/export_sft.py --store ./archive --output ./decisions.jsonl
+python sft/verify.py --root ./collection \
+  --qwen-processor Qwen/Qwen3.5-9B --output ./context-audit.json
 ```
 
-单图运行先执行 `python sft/one_rollout.py --image /remote/input.png --runtime /remote/runtime --out /remote/new-run --check` 检查资源，再去掉 `--check`，通过环境变量提供 API key。
-
-输出 JSONL 是引用索引，需由 `materialize()` 解析 archive 后构建训练数据，不能直接当普通文本 JSONL 喂入训练器。每条只监督当前 completion；图片占位、工具参数、thinking、BPE 边界和上下文容量均需按目标 Qwen processor 验证。
-
-建议的 SFT 接入层是 Transformers/TRL，或复用 AReaL 的 SFT 后端；本仓库尚未交付通过单步训练验收的模型专用 collator/训练配置。TRL 当前官方支持 VLM、工具调用和 completion-only loss，但不能直接假定与本次部署的 Transformers 5.3.0 兼容；其当前 vision assistant-only loss 文档要求更新版本。训练环境必须与已验证 serving 环境隔离。
-
-先用 DPSK 采集经过质量筛选的决策，再蒸馏至 4B/9B/27B，属于 SFT/离线蒸馏。API 教师的 token ID 和概率不等于 Qwen 的 token ID 和行为概率；不能伪装成 Qwen 的 on-policy RL 轨迹。
+先用教师采集经过质量筛选的决策再蒸馏，属于 SFT/离线蒸馏；API 教师的 token ID 和概率不等于目标模型的 on-policy RL 轨迹。
 
 ## RL 框架与 reward
 
-采用 AReaL + 真实 DSH + OpenAI 兼容图片通道 + SGLang。图片通道指请求中的多模态消息协议，Qwen 请求发送至本地 SGLang；不代表另外调用 OpenAI 模型。
+端到端强化学习代码、配置与评测记录位于 [`rl/`](rl/README.md)（入口 `rl/train.py`，可移植配置 `rl/configs/gdpo_v71_64k.yaml`）：
 
-已部署的 AReaL 源码固定为 `64a7fcca3936ddf2ab16bb1dd3e776d66ced31ff`。`external_api_workflow.py` 已跑通原生会话建立、图像请求、DSH 执行、字符串轨迹导出和生命周期结束。当前字符串轨迹没有可训练的行为 token IDs / logprobs / loss mask，`training_eligible=false`。生命周期占位 reward `0.0` 不是质量评分。旧 `launch.py --areal` 保留 instruct 64K/32K 的原生 tensor 采集入口，与本次外部 API 对照路径分别记录。
+- **训练框架**：`AReaL`（FSDP2 Actor）+ `SGLang` 多模态流式 Rollout + `Ray` 分布式调度，支持 64K 上下文与断点自动恢复（完整保留优化器与 Cosine LR 状态）。
+- **核心算法（Conditional GDPO v7.1，`rl/gdpo.py`）**：
+  - 基于 `drawio.compiler` 规范化图匹配与纯 NumPy Hungarian 二分图对齐（`rl/graph_critic.py`），计算 5 维正交奖励 `(r_compile, r_recall, r_box, r_style, r_label)`，权重 `(2.0, 1.4, 1.0, 0.8, 0.6)`；
+  - 质量维度仅在编译通过子集内做条件 z-score，未编译轨迹采用动态失败下限 `a_c.min() - 0.5`，消除优势倒挂；
+  - 精确 **80% IR / 20% `<think>`** 段梯度权重分配 + IR 逐行细粒度 Token 级奖励；
+  - **两段式流式循环早停（`rl/workflow.py`）**：实时检测 `<think>` 重复与 IR 行级模板/坐标越界循环并早停，不浪费上下文算力。
+- **数据来源**：全部来自 Hugging Face [`sst12345/meanflow-32ba4b-backup-20261201`](https://huggingface.co/datasets/sst12345/meanflow-32ba4b-backup-20261201)（`meanflow_32ba4b_ir_merged_20261202/` 与 `meanflow_32ba4b_data/`），详见 [`rl/README.md`](rl/README.md)。
 
-训练时 Generator 与 Reviewer 不共享参数，只更新 Generator；当前 rollout 期间不向任何角色回传金标 XML、diff 或得分。任务完成后宿主机分别编译金标与候选，统计结构比较结果：
+此外，`rollout/external_api_workflow.py` 与 `rollout/grade.py` 仍保留用于多轮 Agentic DSH 对照实验与离线审计：
 
 ```text
 A = 确认错误的对象槽位
@@ -124,11 +129,7 @@ E = (a*A + b*B) / (a*A + b*B + c*C)
 R = 1 - E
 ```
 
-`rollout/grade.py` 保留这个离线审计。权重尚未确定时 E/R 为 null；未知对应不直接冒充确认错误。该分数仍需标注校准和防投机检查，不能把零差异报告直接视为数学上的语义等价证明。
-
-接入真实 RL 前仍需完成：Qwen 视觉 token/action mask 与行为 logprob 捕获、训练/推理模板对齐、冻结 Reviewer 与 actor 更新隔离、reward 校准，以及至少一次真实 optimizer iteration 与 checkpoint 恢复验收。
-
-Harness-S 是建立在 Dressage、Slime 和 DSH 上的多 harness 训练方法及 AppWorld 发布实现，不是本次图像重建实验已经使用的底层 harness。当前选择 AReaL；Harness-S/Slime 的路由及 rescue 机制不混入现有基线。
+Harness-S 是建立在 Dressage、Slime 和 DSH 上的多 harness 训练方法及 AppWorld 发布实现，不是本次图像重建实验使用的底层 harness。
 
 ## 运行与已知故障
 

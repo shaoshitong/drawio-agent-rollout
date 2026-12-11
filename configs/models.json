@@ -43,12 +43,36 @@
     "frameworks": [
       "Transformers/TRL",
       "AReaL SFT"
-    ]
+    ],
+    "tracks": {
+      "causal_cot_v2": {
+        "hf_repository": "sst12345/png-to-editable-drawio-20261120",
+        "hf_path": "sft/causal-cot-v2-20261123",
+        "max_seq_length": 32768,
+        "thinking_loss_weight": 0.7,
+        "vision_lr_ratio": 0.2
+      },
+      "img2ir_merged": {
+        "hf_repository": "sst12345/meanflow-32ba4b-backup-20261201",
+        "hf_path": "meanflow_32ba4b_ir_merged_20261202"
+      }
+    }
   },
   "rl": {
     "framework": "AReaL",
     "source_commit": "64a7fcca3936ddf2ab16bb1dd3e776d66ced31ff",
-    "reward_weights": null,
-    "workflow": "rollout/external_api_workflow.py"
+    "algorithm": "Conditional GDPO v7.1",
+    "reward_weights": {
+      "r_compile": 2.0,
+      "r_recall": 1.4,
+      "r_box": 1.0,
+      "r_style": 0.8,
+      "r_label": 0.6
+    },
+    "ir_think_grad_ratio": [0.8, 0.2],
+    "entrypoint": "rl/train.py",
+    "config": "rl/configs/gdpo_v71_64k.yaml",
+    "workflow": "rl/workflow.py",
+    "legacy_external_api_workflow": "rollout/external_api_workflow.py"
   }
 }
