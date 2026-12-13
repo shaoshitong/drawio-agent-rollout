@@ -111,6 +111,7 @@ class MeanFlowDistillWorkflow(VisionRLVRWorkflow):
     CHUNK_TOKENS = 8192
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._reward_signature = kwargs.pop("reward_signature", None)
         super().__init__(*args, **kwargs)
         end_ids = self.tokenizer.encode("</think>", add_special_tokens=False)
         self._end_think_id = int(end_ids[-1]) if end_ids else -1
@@ -128,6 +129,8 @@ class MeanFlowDistillWorkflow(VisionRLVRWorkflow):
         completions_str = self.tokenizer.decode(resp.output_tokens, skip_special_tokens=True)
         critic_kwargs = {k: v for k, v in task_data.items() if k != "images"}
 
+        if self._reward_signature is not None:
+            critic_kwargs["reward_signature"] = self._reward_signature
         out = await asyncio.to_thread(
             self.reward_fn,
             prompt=prompt_str,

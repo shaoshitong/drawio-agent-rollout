@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ from areal.utils.hf_utils import load_hf_processor_and_tokenizer
 
 from dataset import MeanFlowDistillDataset
 from gdpo import apply_gdpo_to_rollout_batch
+from meanflow_release import manifest
 
 
 def validate_distill_contract(config: GRPOConfig) -> None:
@@ -70,7 +72,10 @@ def main(args: list[str]) -> None:
         sort_by_complexity=False,
     )
 
+    release = manifest()
+    print("MEANFLOW_REWARD", json.dumps(release, sort_keys=True), flush=True)
     workflow_kwargs = dict(
+        reward_signature=release["reward_signature"],
         reward_fn="critic.meanflow_distill_critic_fn",
         gconfig=config.gconfig,
         tokenizer=config.tokenizer_path,

@@ -38,7 +38,13 @@ if DRAWIO_REPO not in sys.path:
 
 import html
 from drawio.compiler import ir
+from drawio.compiler.meanflow_style import canvas_scale
 from drawio.compiler.compiler import compile_bytes, compile_ir_jsonl
+
+if __package__:
+    from . import meanflow_reward as reward
+else:
+    import meanflow_reward as reward
 
 HTML_TAG_RE = re.compile(r"<[^>]+>")
 WS_RE = re.compile(r"\s+")
@@ -180,6 +186,7 @@ class CanonicalGraph:
             c.uid: normalize_label(c.label or "")
             for c in self.nodes + self.edges
         }
+        self.style_scale = 1.0
         self._align: tuple[float, float, float] = (1.0, 0.0, 0.0)
 
     def align_to_canvas(self, target_w: float, target_h: float) -> None:
@@ -187,6 +194,7 @@ class CanonicalGraph:
         if not self.nodes or target_w <= 0 or target_h <= 0:
             return
         self._align = (1.0, 0.0, 0.0)
+        self.style_scale = canvas_scale(self, target_w, target_h)
         xs, ys = [], []
         for n in self.nodes:
             x, y, w, h = self.box(n)
@@ -408,6 +416,7 @@ def _label_score(a: str, b: str) -> float:
 
 
 def _style_score(gold_vis: tuple, pred_vis: tuple, is_vertex: bool) -> float:
+    """Original threshold rubric, used only for explicit V0 replay."""
     gs, gv, gc = gold_vis
     ps, pv, pc = pred_vis
     if gv != pv or gc != pc:
@@ -489,6 +498,8 @@ def evaluate_canonical_graphs(
     gold_graph: CanonicalGraph,
     pred_graph: CanonicalGraph,
     canvas_size: tuple[float, float],
+    *,
+    reward_version: str = reward.VERSION,
 ) -> tuple[float, dict[int, float], dict[str, Any]]:
     """Compare predicted canonical graph against canvas-aligned gold canonical graph.
 
@@ -498,6 +509,10 @@ def evaluate_canonical_graphs(
     """
     span = max(float(canvas_size[0]), float(canvas_size[1]), 1.0)
     near = max(24.0, 0.06 * span)
+    if reward_version not in ("V0", reward.VERSION):
+        raise ValueError(f"Unknown reward version: {reward_version}")
+    sizes = (reward.SizeStats(gold_graph.style_scale, pred_graph.style_scale)
+             if reward_version == reward.VERSION else None)
 
     node_pairs = _match_nodes(gold_graph, pred_graph, near)
     mapping = {x.uid: y.uid for x, y in node_pairs}
@@ -515,7 +530,10 @@ def evaluate_canonical_graphs(
 
     for x, y in node_pairs + edge_pairs:
         l_s = _label_score(gold_graph.labels[x.uid], pred_graph.labels[y.uid])
-        s_s = _style_score(gold_graph.visible_style(x), pred_graph.visible_style(y), is_vertex=(x.kind == ir.VERTEX))
+        if sizes is None:
+            s_s = _style_score(gold_graph.visible_style(x), pred_graph.visible_style(y), x.kind == ir.VERTEX)
+        else:
+            s_s = reward.style_score(gold_graph, pred_graph, x, y, sizes, _color_score)
         label_scores.append(l_s)
         style_scores.append(s_s)
         if x.kind == ir.VERTEX:
@@ -563,6 +581,10 @@ def evaluate_canonical_graphs(
         "style_score": float(sum(style_scores) / len(style_scores)) if style_scores else 0.0,
         "label_score": float(sum(label_scores) / len(label_scores)) if label_scores else 0.0,
     }
+    if sizes is not None:
+        stats.update(sizes.summary())
+    coverage = matched_objects / denom
+    stats.update(reward_version=reward_version, coverage=coverage, r_style=stats["style_score"] * coverage)
     return base_score, uid_correct, stats
 
 def build_orig_id_correct_map(compiled, pred_graph: CanonicalGraph, uid_correct: dict[int, float]) -> dict[str, float]:
@@ -690,6 +712,8 @@ def score_rollout(
     end_think_id: int,
     eos_token_ids: set[int] | None = None,
     nl_token_cache: dict[int, bool] | None = None,
+    *,
+    reward_version: str = reward.VERSION,
 ) -> RolloutRewardResult:
     """Compute hybrid global + per-IR-line rubric reward for one rollout."""
     # 1. Hard gate: loop cut / max_tokens / missing </think>
@@ -747,7 +771,9 @@ def score_rollout(
         )
 
     # 3. Canonical graph matching against Gold IR
-    base_score, uid_correct, stats = evaluate_canonical_graphs(gold_graph, pred_graph, canvas_size)
+    base_score, uid_correct, stats = evaluate_canonical_graphs(
+        gold_graph, pred_graph, canvas_size, reward_version=reward_version
+    )
     orig_id_correct = build_orig_id_correct_map(compiled, pred_graph, uid_correct)
 
     think_bonus = (
@@ -789,7 +815,15 @@ def compile_gold_drawio(
     """Compile a Gold .drawio XML file into a CanonicalGraph aligned to target_canvas (image WxH)."""
     try:
         with open(drawio_path, "rb") as f:
-            compiled = compile_bytes(f.read())
+            return compile_gold_bytes(f.read(), target_canvas)
+    except OSError:
+        return None, (1000.0, 1000.0)
+
+
+def compile_gold_bytes(data, target_canvas=None):
+    """The hash-checked XML path and the file path share the exact same alignment."""
+    try:
+        compiled = compile_bytes(data)
         if not all(compiled.report.get("checks", {}).values()) or not compiled.document.pages:
             return None, (1000.0, 1000.0)
         page = compiled.document.pages[0]

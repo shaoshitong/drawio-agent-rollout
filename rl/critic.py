@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 import threading
@@ -13,15 +14,20 @@ _RL_CODE_DIR = os.environ.get("RL_CODE_DIR", str(Path(__file__).resolve().parent
 if _RL_CODE_DIR not in sys.path:
     sys.path.insert(0, _RL_CODE_DIR)
 
-from graph_critic import (  # noqa: E402
-    CanonicalGraph,
-    compile_gold_drawio,
-    compile_ir_jsonl,
-    score_rollout,
-)
+if __package__:
+    from . import graph_critic as graph
+    from .meanflow_release import verify
+else:
+    import graph_critic as graph
+    from meanflow_release import verify
+
+CanonicalGraph = graph.CanonicalGraph
+compile_gold_drawio = graph.compile_gold_drawio
+compile_ir_jsonl = graph.compile_ir_jsonl
+score_rollout = graph.score_rollout
 
 _CACHE_LOCK = threading.Lock()
-_GRAPH_CACHE: dict[str, tuple[CanonicalGraph | None, tuple[float, float]]] = {}
+_GRAPH_CACHE: dict[tuple, tuple[CanonicalGraph | None, tuple[float, float]]] = {}
 
 
 def _detect_think_loop(raw_output: str) -> bool:
@@ -44,7 +50,8 @@ def _get_target_graph(
     gold_ir_text: str,
     canvas: list[int],
 ) -> tuple[CanonicalGraph | None, tuple[float, float]]:
-    cache_key = gold_xml_path if gold_xml_path else f"ir:{episode_id}"
+    source = gold_xml_path or (episode_id, hashlib.sha256((gold_ir_text or "").encode()).digest())
+    cache_key = (source, *canvas)
     with _CACHE_LOCK:
         cached = _GRAPH_CACHE.get(cache_key)
     if cached is not None:
@@ -82,13 +89,20 @@ def meanflow_distill_critic_fn(
     gold_xml_path: str = "",
     gold_ir_text: str = "",
     canvas: list[int] | None = None,
+    reward_version: str = "V1",
+    reward_signature: str | None = None,
     **kwargs: Any,
 ) -> tuple[float, list[Any], dict[str, float]]:
     """Compute canonical-graph distillation critic score + diagnostic scalars."""
+    if reward_version not in ("V0", "V1"):
+        raise ValueError(f"Unknown reward version: {reward_version}")
+    if reward_signature is not None:
+        verify(reward_version, reward_signature)
+    version = float(reward_version == "V1")
     canvas_wh = canvas if canvas and len(canvas) == 2 else [1000, 1000]
     target_graph, csize = _get_target_graph(episode_id, gold_xml_path, gold_ir_text, canvas_wh)
     if target_graph is None:
-        return 0.0, [], {"compiled": 0.0, "think_closed": 0.0, "target_missing": 1.0}
+        return 0.0, [], {"compiled": 0.0, "think_closed": 0.0, "target_missing": 1.0, "reward_v1": version}
 
     is_loop_abort = str(stop_reason) == "abort"
     norm_stop = "eos" if stop_reason in ("eos", "stop") else str(stop_reason)
@@ -96,6 +110,7 @@ def meanflow_distill_critic_fn(
 
     if is_loop_abort:
         diag: dict[str, float] = {
+            "reward_v1": version,
             "compiled": 0.0,
             "think_closed": float("</think>" in completions),
             "think_loop": float(think_loop),
@@ -118,9 +133,11 @@ def meanflow_distill_critic_fn(
         canvas_size=csize,
         tokenizer=tokenizer,
         end_think_id=end_think_id,
+        reward_version=reward_version,
     )
 
     diag = {
+        "reward_v1": version,
         "compiled": float(res.compiled),
         "think_closed": float("</think>" in completions),
         "think_loop": float(think_loop),
@@ -129,7 +146,8 @@ def meanflow_distill_critic_fn(
     for key in (
         "base_score", "recall_score", "box_score", "style_score", "label_score",
         "matched_objects", "target_objects", "missing_objects", "extra_objects",
-        "missing_ratio", "global_reward",
+        "missing_ratio", "global_reward", "coverage", "gold_style_scale", "pred_style_scale",
+        *(k for k in res.stats if k.startswith("size_")),
     ):
         val = res.stats.get(key)
         if isinstance(val, (int, float)):
@@ -141,7 +159,7 @@ def meanflow_distill_critic_fn(
         diag["r_compile"] = 1.0
         diag["r_recall"] = float(res.stats.get("recall_score", 0.0))
         diag["r_box"] = float(res.stats.get("box_score", 0.0)) * coverage
-        diag["r_style"] = float(res.stats.get("style_score", 0.0)) * coverage
+        diag["r_style"] = float(res.stats["r_style"])
         diag["r_label"] = float(res.stats.get("label_score", 0.0)) * coverage
     else:
         diag["r_compile"] = 0.0

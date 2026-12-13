@@ -9,7 +9,7 @@
 #   export RL_PYTHON=$(which python)
 
 experiment_name: drawio-img2ir-rl
-trial_name: gdpo-v71-12gpu-64k
+trial_name: meanflow-pdd-v1-12gpu-64k
 
 seed: 2027
 enable_offload: false

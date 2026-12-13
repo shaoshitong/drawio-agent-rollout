@@ -4,6 +4,13 @@
 
 目前已完成 rollout 验证、两套 SFT 数据构建与训练验收（Causal CoT 教师轨迹 SFT 与 Direct Image→IR SFT），以及基于 AReaL + SGLang + FSDP2 的端到端 **Conditional GDPO v7.1** 强化学习训练与验证（详见 [`sft/README.md`](sft/README.md) 与 [`rl/README.md`](rl/README.md)）。流程完成、渲染有效、图像还原准确是三个不同判断。
 
+## 编译器评分 V1
+
+V1 对编译后的匹配对象连续比较字号、边框宽度、连线宽度和两端箭头尺寸。XML 和 JSONL 共用图评分器。编译格式版本仍为 `drawio-semantic-compiler/1.1.1`，对象匹配、几何、召回、文字和 GDPO 权重保持原值。
+
+- [V0 原版代码](https://github.com/shaoshitong/drawio-agent-rollout/tree/V0)保留升级前的完整仓库。当前版本也可以显式指定 `reward_version="V0"` 回放旧评分。
+- [V1 用法和验证](rl/README.md#编译器评分-v1)包含离线复算命令、有效尺寸规则、版本签名和适用范围。发布代码不会自动切换已运行的训练。
+
 ## 代码结构
 
 ```text

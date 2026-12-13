@@ -6,6 +6,37 @@
 
 ---
 
+## 编译器评分 V1
+
+在仓库根目录使用 Python 3.11 及以上版本。离线评分只依赖 NumPy 和本仓库编译器。回放不请求推理服务。单元测试还需要 pytest。
+
+```bash
+python -m pytest -q test
+python -m rl.meanflow_release
+python -m rl.meanflow_judge --version V1 < meanflow_saved.jsonl
+python -m rl.meanflow_judge --version V0 < meanflow_saved.jsonl
+```
+
+每行输入提供 `episode_id`、`canvas`（宽、高）、`gold_ir_text`、`stop_reason` 和 `completions`（含原始 `</think>` 及 XML）。只保存回答的归档可改传 `answer` 和 `has_think_close`，输出会标记 `answer_only=true`，此时无法重建原思考奖励。输出包含本次复算的 `critic_reward`，截断预算成本仍由训练管线计算。
+
+- 训练配对使用金标 XML 的 SHA-256 作为 `gold_ir_text`。用 `--pairs-root` 或 `MEANFLOW_PAIRS_ROOT` 指向配对目录，按 `<episode_id>/meanflow.xml` 取文件并验证哈希。图匹配沿用原有对齐。尺寸按可见节点旋转后的范围估算缩放，排除连线子标签，平移不改尺寸。缺少导出变换时无法精确还原任意裁切或上采样。
+- 固定评测使用无损金标 JSONL 字符串。按 IR → XML → IR 复编，校验一致性。金标与预测使用给定画布，样式保持原单位。直接给 `graph_critic.evaluate_canonical_graphs` 传已编译图也可按版本打分。
+- 现有训练入口使用 JSONL。新增的 `meanflow_judge.judge` 接受 J 组 XML 轨迹字段，`run` 只离线复算。切换外部训练器时应单独建立新运行和签名，沿用其原有检查点校验、归一化、失败成本和 token 权重。仓库中的张量版 GDPO 与 J 组的分组方差门限不同。
+
+### 计分规则
+
+仅金标可见文字、描边和箭头决定尺寸项。有效值由 [32.6.1 样式表](https://github.com/jgraph/drawio/blob/v32.6.1/src/main/webapp/styles/default.xml)、样式顺序和继承关系决定。普通连接线按 mxConnector 的 marker 尺寸比较，`flexArrow` 按 mxArrowConnector 的尺寸换算。头部尺寸和线宽分别计分。泳道标题、顶点箭头和固定形状箭头不计连接线端头尺寸。
+
+只有 `html=1` 才解释标签。支持内联 `font-size` 的 px、pt、pc、in、cm、mm、em、rem、百分比和常用 HTML 字号。多字号按对应金标非空白字符加权，单字号按对象比较。解析器不渲染页面，动态 CSS、外部样式和自定义形状存在覆盖限制。文字相似度仍使用原来的归一化逻辑。
+
+对正有限的金标尺寸 t 和预测尺寸 p，尺寸分为 `1 / (1 + (2 * abs(p - t) / t) ** 2)`。缺省属性先解析默认值。预测缺失、无效数值或不可解释的金标尺寸均保留分母并得零。适用尺寸等权平均，与非尺寸项各占一半。仅一组适用时用该组。节点和连线的样式权重仍为 0.25、0.20。严格正确数由对象总分是否达到 0.85 决定，可以随样式分改变。
+
+`style_score` 是匹配对象均分，`coverage` 是匹配数除以目标数，`r_style` 为两者乘积。四类诊断前缀为 `size_font_`、`size_border_`、`size_line_`、`size_arrow_`。每个字号对象或每个箭头端各计一次。字段包括适用数、双方缺省数、金标未解析数与原因、预测缺失或无效数、相似度及有效值相对误差。解读均值时同时查看 `count` 和 `error_count`。没有观测值时相应均值写 0。
+
+### 版本隔离
+
+默认 V1。旧阈值回放指定 V0。两者在当前代码下各有独立的 `reward_signature`，由模块哈希、编译器版本和奖励版本计算。训练入口打印清单并将预期签名传到评分端，默认试验名已独立。历史运行的原始签名仍须用原始清单验证。完整旧仓库见 [V0](https://github.com/shaoshitong/drawio-agent-rollout/tree/V0)。不同评分版本的分值不能直接用来判断模型质量变化。
+
 ## 目录结构
 
 ```text
@@ -15,6 +46,9 @@ rl/
 ├── train.py                   # AReaL PPOTrainer 入口，挂接 GDPO advantage 与验证合同
 ├── gdpo.py                    # v7.1 Conditional GDPO + 动态失败下限 + 80/20 段权重分配
 ├── workflow.py                # SGLang 流式 Rollout、两段式循环早停、Token 级奖励回填
+├── meanflow_judge.py          # 直接 XML 评分与离线复算
+├── meanflow_reward.py         # 连续尺寸分与诊断
+├── meanflow_release.py        # 评分版本及模块校验
 ├── critic.py                  # 编译器评分封装（缓存 Gold 图、覆盖率门控 5 维标量）
 ├── graph_critic.py            # 规范化 IR 编译、纯 NumPy Hungarian 二分图匹配、O(T) Token-行映射
 ├── dataset.py                 # 复杂度课程排序 + LPT 窗口负载均衡 + 相对路径解析
