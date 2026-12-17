@@ -6,6 +6,10 @@
 
 ---
 
+## MeanFlow XML 训练
+
+[A14 训练与恢复](meanflow/README.md) · [V3.1 评分和测试](meanflow/meanflow_score.md) · [离线实验台账](meanflow/index.html)
+
 ## 编译器评分 V1
 
 在仓库根目录使用 Python 3.11 及以上版本。离线评分只依赖 NumPy 和本仓库编译器。回放不请求推理服务。单元测试还需要 pytest。

@@ -4,6 +4,10 @@
 
 目前已完成 rollout 验证、两套 SFT 数据构建与训练验收（Causal CoT 教师轨迹 SFT 与 Direct Image→IR SFT），以及基于 AReaL + SGLang + FSDP2 的端到端 **Conditional GDPO v7.1** 强化学习训练与验证（详见 [`sft/README.md`](sft/README.md) 与 [`rl/README.md`](rl/README.md)）。流程完成、渲染有效、图像还原准确是三个不同判断。
 
+## MeanFlow V3.1 与 A14
+
+[编译、评分与训练说明](rl/meanflow/README.md)涵盖单次 XML 回答、截图、可见区域评分和同步训练。[离线实验台账](rl/meanflow/index.html)收录 33 组实验，下载 HTML 后可直接打开。下面的 V1 入口继续使用原有默认评分。
+
 ## 编译器评分 V1
 
 V1 对编译后的匹配对象连续比较字号、边框宽度、连线宽度和两端箭头尺寸。XML 和 JSONL 共用图评分器。编译格式版本仍为 `drawio-semantic-compiler/1.1.1`，对象匹配、几何、召回、文字和 GDPO 权重保持原值。

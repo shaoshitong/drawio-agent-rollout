@@ -500,6 +500,7 @@ def evaluate_canonical_graphs(
     canvas_size: tuple[float, float],
     *,
     reward_version: str = reward.VERSION,
+    include_gold_index: bool = False,
 ) -> tuple[float, dict[int, float], dict[str, Any]]:
     """Compare predicted canonical graph against canvas-aligned gold canonical graph.
 
@@ -585,6 +586,10 @@ def evaluate_canonical_graphs(
         stats.update(sizes.summary())
     coverage = matched_objects / denom
     stats.update(reward_version=reward_version, coverage=coverage, r_style=stats["style_score"] * coverage)
+    if include_gold_index:
+        # Stable target order for per-component feedback across different completions.
+        ordinal = {x.uid: i for i, x in enumerate(gold_graph.nodes + gold_graph.edges)}
+        stats["gold_index"] = {y.uid: ordinal[x.uid] for x, y in node_pairs + edge_pairs}
     return base_score, uid_correct, stats
 
 def build_orig_id_correct_map(compiled, pred_graph: CanonicalGraph, uid_correct: dict[int, float]) -> dict[str, float]:

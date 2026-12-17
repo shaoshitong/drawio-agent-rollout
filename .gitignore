@@ -18,3 +18,15 @@ staging/
 *-auth.json
 api-wire*.jsonl
 .dsh/
+
+# Local experiment settings, engine credentials and generated artifacts
+/rl/meanflow/**/meanflow_auth
+/rl/meanflow/**/*.local.*
+/rl/meanflow/**/*.json
+/rl/meanflow/**/*.jsonl
+/rl/meanflow/**/*.log
+/rl/meanflow/**/*.pkl
+/rl/meanflow/**/*.npz
+/rl/meanflow/**/*.ckpt
+/rl/meanflow/**/*.zip
+/rl/meanflow/**/meanflow_work/
